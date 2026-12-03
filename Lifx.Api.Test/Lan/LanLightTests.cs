@@ -256,4 +256,31 @@ public class LanLightTests(LanTestFixture fixture) : IDisposable
 		blue.G.Should().Be(0);
 		blue.B.Should().Be(255);
 	}
+
+	[Fact]
+	public async Task Request_Should_End_When_Token_Cancels_Before_Reply_Timeout()
+	{
+		// Arrange
+		if (!fixture.IsLanStarted)
+		{
+			return;
+		}
+
+		// 192.0.2.1 is TEST-NET-1: nothing ever answers, so the request can only
+		// end through the caller's token - which cancels well inside the 1s reply
+		// timeout. This used to wait forever (the timeout continuation only ran
+		// when the delay completed, never when it was cancelled).
+		var silentBulb = new LightBulb("192.0.2.1", [0xd0, 0x73, 0xd5, 0x00, 0x00, 0x01]);
+		using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+		// Act
+		var request = fixture.SharedClient!.Lan!.GetLightStateAsync(silentBulb, cts.Token);
+		var finished = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+		// Assert
+		finished.Should().BeSameAs(request, "a request whose token is cancelled must not wait forever");
+		await ((Func<Task>)(() => request))
+			.Should()
+			.ThrowAsync<OperationCanceledException>();
+	}
 }

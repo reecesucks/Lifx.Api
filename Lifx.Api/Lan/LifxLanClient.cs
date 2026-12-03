@@ -263,12 +263,27 @@ public partial class LifxLanClient(ILogger logger) : IDisposable
 		T? result = default;
 		if (tcs is not null)
 		{
-			var timeout = Task.Delay(ResponseTimeout, cancellationToken)
+			// Either way the wait ends: the reply timeout elapsing faults the
+			// request, and the caller's token cancelling cancels it. Only
+			// handling the timeout (OnlyOnRanToCompletion) used to leave a
+			// request whose token cancelled first waiting forever - the delay
+			// task was cancelled, so nothing ever completed tcs.
+			_ = Task.Delay(ResponseTimeout, cancellationToken)
 				.ContinueWith(
-					_ => tcs.TrySetException(new TimeoutException(
-						$"No response to message {header.Identifier} from {hostName} within {ResponseTimeout.TotalMilliseconds}ms.")),
+					delay =>
+					{
+						if (delay.IsCanceled)
+						{
+							tcs.TrySetCanceled(cancellationToken);
+						}
+						else
+						{
+							tcs.TrySetException(new TimeoutException(
+								$"No response to message {header.Identifier} from {hostName} within {ResponseTimeout.TotalMilliseconds}ms."));
+						}
+					},
 					CancellationToken.None,
-					TaskContinuationOptions.OnlyOnRanToCompletion,
+					TaskContinuationOptions.None,
 					TaskScheduler.Default);
 
 			try
